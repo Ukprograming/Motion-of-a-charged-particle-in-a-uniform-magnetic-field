@@ -67,6 +67,19 @@
       border-radius: 4px;
       font-size: 0.8rem;
     }
+    /* 凡例用カラー表示 */
+    .legend-item {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin-bottom: 4px;
+    }
+    .legend-color {
+      width: 14px;
+      height: 14px;
+      border-radius: 2px;
+      border: 1px solid #999;
+    }
   </style>
 </head>
 <body>
@@ -102,9 +115,18 @@
     </div>
 
     <h2>表示オプション</h2>
-    <div><input type="checkbox" id="showVelocity" checked> 速度ベクトル</div>
-    <div><input type="checkbox" id="showForce" checked> ローレンツ力ベクトル</div>
-    <div><input type="checkbox" id="showBField" checked> 空間中の磁場</div>
+    <div class="legend-item">
+      <input type="checkbox" id="showVelocity" checked>
+      <div class="legend-color" style="background:#00cc00;"></div> 速度ベクトル
+    </div>
+    <div class="legend-item">
+      <input type="checkbox" id="showForce" checked>
+      <div class="legend-color" style="background:#ff0000;"></div> ローレンツ力ベクトル
+    </div>
+    <div class="legend-item">
+      <input type="checkbox" id="showBField" checked>
+      <div class="legend-color" style="background:#0066ff;"></div> 空間中の磁場
+    </div>
 
     <h2>時間刻み幅</h2>
     Δt <input id="dt" type="number" value="0.01" step="0.005"><br>
@@ -119,21 +141,13 @@
 
   <script>
     const T = THREE;
-
-    let scene, camera, renderer;
-    let pivot;       // カメラをぶら下げるピボット
-    let camRadius = 15;
-
-    let particle;
-    let velocityArrow, forceArrow;
-    let bFieldArrows = [];
-    let trail;
-
+    let scene, camera, renderer, pivot, camRadius = 15;
+    let particle, velocityArrow, forceArrow;
+    let bFieldArrows = [], trail;
     let position = new T.Vector3(0,0,0);
     let velocity = new T.Vector3(2,0,0);
     let B = new T.Vector3(0,0,1);
-    let q = 1, m = 1;
-    let timeStep = 0.01;
+    let q = 1, m = 1, timeStep = 0.01;
     let isRunning = false;
 
     init();
@@ -149,7 +163,6 @@
       camera.position.set(0, 0, camRadius);
       camera.lookAt(0, 0, 0);
 
-      // ピボットにカメラをぶら下げる
       pivot = new T.Object3D();
       scene.add(pivot);
       pivot.add(camera);
@@ -158,7 +171,6 @@
       renderer.setSize(container.clientWidth, container.clientHeight);
       container.appendChild(renderer.domElement);
 
-      // ライト・グリッド
       scene.add(new T.AmbientLight(0xffffff,0.7));
       const dirLight = new T.DirectionalLight(0xffffff,0.8);
       dirLight.position.set(10,10,5);
@@ -166,294 +178,150 @@
 
       scene.add(new T.GridHelper(20,20,0xcccccc,0xeeeeee));
 
-      // --- 無色の軸線とラベル表示 ---
+      // 軸とラベル
       const axisLength = 6;
-
       const axesMat = new T.LineBasicMaterial({ color: 0x555555 });
       function makeAxis(p1, p2) {
         const geom = new T.BufferGeometry().setFromPoints([p1, p2]);
-        const line = new T.Line(geom, axesMat);
-        scene.add(line);
+        scene.add(new T.Line(geom, axesMat));
       }
-      makeAxis(new T.Vector3(0, 0, 0), new T.Vector3(axisLength, 0, 0)); // x軸
-      makeAxis(new T.Vector3(0, 0, 0), new T.Vector3(0, axisLength, 0)); // y軸
-      makeAxis(new T.Vector3(0, 0, 0), new T.Vector3(0, 0, axisLength)); // z軸
+      makeAxis(new T.Vector3(0,0,0), new T.Vector3(axisLength,0,0));
+      makeAxis(new T.Vector3(0,0,0), new T.Vector3(0,axisLength,0));
+      makeAxis(new T.Vector3(0,0,0), new T.Vector3(0,0,axisLength));
 
-      function makeTextSprite(text, color = '#222') {
-        const canvas = document.createElement('canvas');
-        const ctx = canvas.getContext('2d');
-        ctx.font = 'bold 80px sans-serif';
-        ctx.fillStyle = color;
-        ctx.fillText(text, 10, 90);
-        const texture = new T.CanvasTexture(canvas);
-        const material = new T.SpriteMaterial({ map: texture, transparent: true });
-        const sprite = new T.Sprite(material);
-        sprite.scale.set(1.4, 1.4, 1.4);
-        return sprite;
+      function makeTextSprite(text){
+        const c=document.createElement('canvas'),ctx=c.getContext('2d');
+        ctx.font='bold 80px sans-serif';ctx.fillStyle='#222';ctx.fillText(text,10,90);
+        const tex=new T.CanvasTexture(c);
+        const mat=new T.SpriteMaterial({map:tex,transparent:true});
+        const s=new T.Sprite(mat);s.scale.set(1.4,1.4,1.4);return s;
       }
+      const xL=makeTextSprite('x');xL.position.set(axisLength-0.8,0,0);scene.add(xL);
+      const yL=makeTextSprite('y');yL.position.set(0,axisLength-0.8,0);scene.add(yL);
+      const zL=makeTextSprite('z');zL.position.set(0,0,axisLength-0.8);scene.add(zL);
 
-      const xLabel = makeTextSprite('x');
-      xLabel.position.set(axisLength - 0.8, 0, 0);
-      scene.add(xLabel);
-
-      const yLabel = makeTextSprite('y');
-      yLabel.position.set(0, axisLength - 0.8, 0);
-      scene.add(yLabel);
-
-      const zLabel = makeTextSprite('z');
-      zLabel.position.set(0, 0, axisLength - 0.8);
-      scene.add(zLabel);
-
-      // 荷電粒子
-      particle = new T.Mesh(
-        new T.SphereGeometry(0.25,32,32),
-        new T.MeshStandardMaterial({color:0xff6600, emissive:0xff9966})
-      );
+      particle=new T.Mesh(new T.SphereGeometry(0.25,32,32),new T.MeshStandardMaterial({color:0xff6600,emissive:0xff9966}));
       scene.add(particle);
 
-      // 太い矢印（粒子に付随）
-      velocityArrow = makeArrow(0x00cc00);
-      forceArrow    = makeArrow(0xff0000);
-      scene.add(velocityArrow, forceArrow);
+      velocityArrow=makeArrow(0x00cc00);
+      forceArrow=makeArrow(0xff0000);
+      scene.add(velocityArrow,forceArrow);
 
-      // 空間中の磁場（3D格子）
       createBField();
-
-      // 軌道
-      trail = new T.Line(
-        new T.BufferGeometry().setFromPoints([]),
-        new T.LineBasicMaterial({color:0x444444})
-      );
-      trail.userData.points = [];
-      scene.add(trail);
+      trail=new T.Line(new T.BufferGeometry().setFromPoints([]),new T.LineBasicMaterial({color:0x444444}));
+      trail.userData.points=[];scene.add(trail);
 
       setupUI();
       setupCameraControls(container);
-      updateBField();
-      updateVisibility();
+      updateBField();updateVisibility();
 
-      window.addEventListener('resize', () => {
-        const w = container.clientWidth;
-        const h = container.clientHeight;
-        camera.aspect = w/h;
-        camera.updateProjectionMatrix();
-        renderer.setSize(w,h);
-      });
+      window.addEventListener('resize',()=>{const w=container.clientWidth,h=container.clientHeight;camera.aspect=w/h;camera.updateProjectionMatrix();renderer.setSize(w,h);});
     }
 
-    // 原点を「矢印の根本」にしたカスタム矢印
     function makeArrow(color){
-      const group = new T.Group();
-
-      const shaftGeo = new T.CylinderGeometry(0.05,0.05,1,16);
-      shaftGeo.translate(0,0.5,0); // y=0〜1
-      const headGeo  = new T.ConeGeometry(0.1,0.3,16);
-      headGeo.translate(0,1.15,0); // 底 y=1, 先端 y=1.3
-
-      const shaft = new T.Mesh(shaftGeo, new T.MeshStandardMaterial({color}));
-      const head  = new T.Mesh(headGeo,  new T.MeshStandardMaterial({color}));
-
-      group.add(shaft, head);
-      return group;
+      const g=new T.Group();
+      const shaft=new T.Mesh(new T.CylinderGeometry(0.05,0.05,1,16).translate(0,0.5,0),new T.MeshStandardMaterial({color}));
+      const head=new T.Mesh(new T.ConeGeometry(0.1,0.3,16).translate(0,1.15,0),new T.MeshStandardMaterial({color}));
+      g.add(shaft,head);return g;
     }
 
     function setupUI(){
-      const bMag = document.getElementById('bMag');
-      const bMagVal = document.getElementById('bMagVal');
-      const bDir = document.getElementById('bDir');
-      const mass = document.getElementById('mass');
-      const charge = document.getElementById('charge');
-      const vx0 = document.getElementById('vx0');
-      const vy0 = document.getElementById('vy0');
-      const vz0 = document.getElementById('vz0');
-      const dtInput = document.getElementById('dt');
-
-      document.getElementById('startBtn').onclick = () => isRunning = true;
-      document.getElementById('pauseBtn').onclick = () => isRunning = false;
-      document.getElementById('resetBtn').onclick = () => {
+      const ids=['showVelocity','showForce','showBField'];
+      ids.forEach(id=>document.getElementById(id).onchange=updateVisibility);
+      document.getElementById('bMag').oninput=()=>{document.getElementById('bMagVal').textContent=document.getElementById('bMag').value;updateB();};
+      document.getElementById('bDir').onchange=updateB;
+      document.getElementById('mass').onchange=()=>m=parseFloat(mass.value)||1;
+      document.getElementById('charge').onchange=()=>q=parseFloat(charge.value)||1;
+      document.getElementById('vx0').onchange=()=>velocity.x=parseFloat(vx0.value)||0;
+      document.getElementById('vy0').onchange=()=>velocity.y=parseFloat(vy0.value)||0;
+      document.getElementById('vz0').onchange=()=>velocity.z=parseFloat(vz0.value)||0;
+      document.getElementById('dt').onchange=()=>timeStep=parseFloat(dt.value)||0.01;
+      document.getElementById('startBtn').onclick=()=>isRunning=true;
+      document.getElementById('pauseBtn').onclick=()=>isRunning=false;
+      document.getElementById('resetBtn').onclick=()=>{
         position.set(0,0,0);
-        velocity.set(
-          parseFloat(vx0.value)||0,
-          parseFloat(vy0.value)||0,
-          parseFloat(vz0.value)||0
-        );
-        trail.userData.points = [];
-        trail.geometry.setFromPoints([]);
-        isRunning = false;
+        velocity.set(parseFloat(vx0.value)||0,parseFloat(vy0.value)||0,parseFloat(vz0.value)||0);
+        trail.userData.points=[];trail.geometry.setFromPoints([]);isRunning=false;
       };
-
-      bMag.oninput = () => {
-        bMagVal.textContent = bMag.value;
-        updateB();
-      };
-      bDir.onchange = updateB;
-
-      mass.onchange   = () => { m = parseFloat(mass.value)||1; };
-      charge.onchange = () => { q = parseFloat(charge.value)||1; };
-
-      vx0.onchange = () => velocity.x = parseFloat(vx0.value)||0;
-      vy0.onchange = () => velocity.y = parseFloat(vy0.value)||0;
-      vz0.onchange = () => velocity.z = parseFloat(vz0.value)||0;
-
-      dtInput.onchange = () => { timeStep = parseFloat(dtInput.value)||0.01; };
-
-      ['showVelocity','showForce','showBField'].forEach(id=>{
-        document.getElementById(id).onchange = updateVisibility;
-      });
     }
 
     function updateB(){
-      const bMag = document.getElementById('bMag');
-      const bDir = document.getElementById('bDir');
-      const mag = parseFloat(bMag.value);
-      const dir = bDir.value.split(',').map(Number);
+      const mag=parseFloat(document.getElementById('bMag').value);
+      const dir=document.getElementById('bDir').value.split(',').map(Number);
       B.set(dir[0],dir[1],dir[2]).normalize().multiplyScalar(mag);
       updateBField();
     }
 
-    // 3D格子上の磁場矢印の生成
     function createBField(){
-      const spacing = 4;
-      const range   = 6;
-      for(let x=-range; x<=range; x+=spacing){
-        for(let y=-range; y<=range; y+=spacing){
-          for(let z=-range; z<=range; z+=spacing){
-            const arrow = makeArrow(0x0066ff);
-            arrow.scale.set(1,0.6,1); // 基本長さ
-            arrow.position.set(x,y,z);
-            scene.add(arrow);
-            bFieldArrows.push(arrow);
-          }
-        }
-      }
+      const spacing=4,range=6;
+      for(let x=-range;x<=range;x+=spacing)
+        for(let y=-range;y<=range;y+=spacing)
+          for(let z=-range;z<=range;z+=spacing){
+            const a=makeArrow(0x0066ff);a.scale.set(1,0.6,1);a.position.set(x,y,z);scene.add(a);bFieldArrows.push(a);}
     }
 
-    // 磁場ベクトルの方向を全矢印に反映
     function updateBField(){
-      const dir = B.clone().normalize();
-      const baseAxis = new T.Vector3(0,1,0);
-      const quat = new T.Quaternion().setFromUnitVectors(baseAxis, dir);
-      bFieldArrows.forEach(a=>{
-        a.quaternion.copy(quat);
-        a.visible = document.getElementById('showBField').checked;
-      });
+      const dir=B.clone().normalize(),baseAxis=new T.Vector3(0,1,0);
+      const q=new T.Quaternion().setFromUnitVectors(baseAxis,dir);
+      bFieldArrows.forEach(a=>{a.quaternion.copy(q);a.visible=document.getElementById('showBField').checked;});
     }
 
-    // ピボットを回転させるカメラ操作（反転しない）
     function setupCameraControls(dom){
-      let isDragging = false;
-      let lastX = 0, lastY = 0;
-      const rotSpeed = 0.005;
-
-      dom.addEventListener('mousedown', e => {
-        isDragging = true;
-        lastX = e.clientX;
-        lastY = e.clientY;
+      let isDrag=false,lastX=0,lastY=0,constRot=0.005;
+      dom.addEventListener('mousedown',e=>{isDrag=true;lastX=e.clientX;lastY=e.clientY;});
+      window.addEventListener('mouseup',()=>isDrag=false);
+      window.addEventListener('mousemove',e=>{
+        if(!isDrag)return;
+        const dx=e.clientX-lastX,dy=e.clientY-lastY;lastX=e.clientX;lastY=e.clientY;
+        pivot.rotation.y-=dx*constRot;pivot.rotation.x-=dy*constRot;
       });
-
-      window.addEventListener('mouseup', () => {
-        isDragging = false;
-      });
-
-      window.addEventListener('mousemove', e => {
-        if (!isDragging) return;
-        const dx = e.clientX - lastX;
-        const dy = e.clientY - lastY;
-        lastX = e.clientX;
-        lastY = e.clientY;
-
-        // ピボットの回転を更新（制限なしでぐるぐる回る）
-        pivot.rotation.y -= dx * rotSpeed;  // 水平回転
-        pivot.rotation.x -= dy * rotSpeed;  // 垂直回転
-      });
-
-      dom.addEventListener('wheel', e => {
-        e.preventDefault();
-        camRadius *= 1 + e.deltaY * 0.001;
-        camRadius = Math.max(5, Math.min(40, camRadius));
-        camera.position.set(0, 0, camRadius);
-      }, { passive: false });
+      dom.addEventListener('wheel',e=>{e.preventDefault();camRadius*=1+e.deltaY*0.001;camRadius=Math.max(5,Math.min(40,camRadius));camera.position.set(0,0,camRadius);},{passive:false});
     }
 
     function updateVisibility(){
-      const showV  = document.getElementById('showVelocity').checked;
-      const showF  = document.getElementById('showForce').checked;
-      const showBF = document.getElementById('showBField').checked;
-
-      velocityArrow.visible = showV;
-      forceArrow.visible    = showF;
-      bFieldArrows.forEach(a=>a.visible = showBF);
+      const v=document.getElementById('showVelocity').checked;
+      const f=document.getElementById('showForce').checked;
+      const b=document.getElementById('showBField').checked;
+      velocityArrow.visible=v;forceArrow.visible=f;bFieldArrows.forEach(a=>a.visible=b);
     }
 
-    // Boris 法によるローレンツ力運動の積分
     function stepBoris(){
-      if (B.lengthSq() === 0) {
-        position.addScaledVector(velocity, timeStep);
-        return;
-      }
-
-      const qm = q / m;
-      const t = B.clone().multiplyScalar(qm * timeStep * 0.5); // t = (qB/m) Δt/2
-      const tMag2 = t.lengthSq();
-      const s = t.clone().multiplyScalar(2 / (1 + tMag2));
-
-      const vMinus = velocity.clone();
-      const vPrime = vMinus.clone().add(vMinus.clone().cross(t));
-      const vPlus  = vMinus.clone().add(vPrime.clone().cross(s));
-
-      velocity.copy(vPlus);
-      position.addScaledVector(velocity, timeStep);
+      if(B.lengthSq()===0){position.addScaledVector(velocity,timeStep);return;}
+      const qm=q/m;
+      const t=B.clone().multiplyScalar(qm*timeStep*0.5);
+      const s=t.clone().multiplyScalar(2/(1+t.lengthSq()));
+      const vMinus=velocity.clone();
+      const vPrime=vMinus.clone().add(vMinus.clone().cross(t));
+      const vPlus=vMinus.clone().add(vPrime.clone().cross(s));
+      velocity.copy(vPlus);position.addScaledVector(velocity,timeStep);
     }
 
     function animate(){
       requestAnimationFrame(animate);
-
       if(isRunning){
-        // 安定のため1フレームで複数ステップ
-        for(let i=0;i<4;i++) stepBoris();
-
-        // 軌道を更新
+        for(let i=0;i<4;i++)stepBoris();
         trail.userData.points.push(position.clone());
-        if(trail.userData.points.length > 3000) trail.userData.points.shift();
+        if(trail.userData.points.length>3000)trail.userData.points.shift();
         trail.geometry.setFromPoints(trail.userData.points);
       }
-
-      particle.position.copy(position);
-      updateVectors();
-
+      particle.position.copy(position);updateVectors();
       renderer.render(scene,camera);
     }
 
     function updateVectors(){
-      const base = particle.position;
-
-      // 速度ベクトル
-      updateArrowAt(velocityArrow, base, velocity);
-      // ローレンツ力ベクトル F = q v × B
-      const F = velocity.clone().cross(B).multiplyScalar(q);
-      updateArrowAt(forceArrow, base, F);
+      const base=particle.position;
+      updateArrowAt(velocityArrow,base,velocity);
+      const F=velocity.clone().cross(B).multiplyScalar(q);
+      updateArrowAt(forceArrow,base,F);
     }
 
-    // 矢印の根本を base に置き，vec の方向・長さに合わせる
-    function updateArrowAt(arrow, base, vec){
-      const len = vec.length();
-      if(len < 1e-6){
-        arrow.visible = false;
-        return;
-      }
-      const isVisible =
-        (arrow === velocityArrow && document.getElementById('showVelocity').checked) ||
-        (arrow === forceArrow    && document.getElementById('showForce').checked);
-      if(!isVisible){ arrow.visible=false; return; }
-
-      arrow.visible = true;
-      arrow.position.copy(base);
-      arrow.scale.set(1, len, 1);   // y方向に長さスケーリング
-
-      const dir = vec.clone().normalize();
-      const baseAxis = new T.Vector3(0,1,0); // 矢印作成時の向き
-      const quat = new T.Quaternion().setFromUnitVectors(baseAxis, dir);
-      arrow.quaternion.copy(quat);
+    function updateArrowAt(arrow,base,vec){
+      const len=vec.length();if(len<1e-6){arrow.visible=false;return;}
+      const show=(arrow===velocityArrow&&document.getElementById('showVelocity').checked)||(arrow===forceArrow&&document.getElementById('showForce').checked);
+      if(!show){arrow.visible=false;return;}
+      arrow.visible=true;arrow.position.copy(base);arrow.scale.set(1,len,1);
+      const dir=vec.clone().normalize();const q=new T.Quaternion().setFromUnitVectors(new T.Vector3(0,1,0),dir);
+      arrow.quaternion.copy(q);
     }
   </script>
 </body>
