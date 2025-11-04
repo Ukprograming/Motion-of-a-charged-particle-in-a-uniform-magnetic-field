@@ -1,0 +1,460 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <title>一様な磁場中の荷電粒子の運動（３D）</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <script src="https://unpkg.com/three@0.152.2/build/three.min.js"></script>
+  <style>
+    body {
+      margin: 0;
+      display: flex;
+      height: 100vh;
+      font-family: sans-serif;
+      background: #f5f7fa;
+    }
+    #ui {
+      width: 320px;
+      padding: 12px;
+      background: #ffffff;
+      border-right: 2px solid #d1d5db;
+      overflow-y: auto;
+    }
+    #renderer-container {
+      flex: 1;
+      position: relative;
+    }
+    h1 {
+      font-size: 1.1rem;
+      margin-bottom: 4px;
+    }
+    h2 {
+      border-bottom: 1px solid #ccc;
+      margin-top: 10px;
+      font-size: 0.9rem;
+    }
+    .row {
+      display: flex;
+      align-items: center;
+      margin-bottom: 4px;
+      gap: 6px;
+    }
+    input, select, button {
+      font-size: 0.9rem;
+    }
+    input[type=number] {
+      width: 60px;
+    }
+    button {
+      background: #2563eb;
+      color: white;
+      border: none;
+      border-radius: 6px;
+      padding: 6px 8px;
+      cursor: pointer;
+      margin-top: 4px;
+      margin-right: 4px;
+    }
+    button:hover {
+      background: #1e40af;
+    }
+    #info {
+      position: absolute;
+      bottom: 10px;
+      left: 10px;
+      background: rgba(255,255,255,0.8);
+      padding: 4px 8px;
+      border-radius: 4px;
+      font-size: 0.8rem;
+    }
+  </style>
+</head>
+<body>
+  <div id="ui">
+    <h1>一様な磁場中の荷電粒子の運動（３D）</h1>
+
+    <h2>磁場設定</h2>
+    <div class="row">
+      強さ |B| <input id="bMag" type="range" min="0" max="5" step="0.1" value="1">
+      <span id="bMagVal">1.0</span>
+    </div>
+    <div class="row">
+      向き
+      <select id="bDir">
+        <option value="0,0,1">+z</option>
+        <option value="0,0,-1">-z</option>
+        <option value="1,0,0">+x</option>
+        <option value="-1,0,0">-x</option>
+        <option value="0,1,0">+y</option>
+        <option value="0,-1,0">-y</option>
+      </select>
+    </div>
+
+    <h2>荷電粒子設定</h2>
+    <div class="row">
+      m <input id="mass" type="number" value="1" step="0.1">
+      q <input id="charge" type="number" value="1" step="0.1">
+    </div>
+    <div class="row">
+      Vx <input id="vx0" type="number" value="2" step="0.5">
+      Vy <input id="vy0" type="number" value="0" step="0.5">
+      Vz <input id="vz0" type="number" value="0" step="0.5">
+    </div>
+
+    <h2>表示オプション</h2>
+    <div><input type="checkbox" id="showVelocity" checked> 速度ベクトル</div>
+    <div><input type="checkbox" id="showForce" checked> ローレンツ力ベクトル</div>
+    <div><input type="checkbox" id="showBField" checked> 空間中の磁場</div>
+
+    <h2>時間刻み幅</h2>
+    Δt <input id="dt" type="number" value="0.01" step="0.005"><br>
+    <button id="startBtn">▶ 開始</button>
+    <button id="pauseBtn">⏸ 停止</button>
+    <button id="resetBtn">↺ リセット</button>
+  </div>
+
+  <div id="renderer-container">
+    <div id="info">ドラッグ：回転 / ホイール：ズーム</div>
+  </div>
+
+  <script>
+    const T = THREE;
+
+    let scene, camera, renderer;
+    let pivot;       // カメラをぶら下げるピボット
+    let camRadius = 15;
+
+    let particle;
+    let velocityArrow, forceArrow;
+    let bFieldArrows = [];
+    let trail;
+
+    let position = new T.Vector3(0,0,0);
+    let velocity = new T.Vector3(2,0,0);
+    let B = new T.Vector3(0,0,1);
+    let q = 1, m = 1;
+    let timeStep = 0.01;
+    let isRunning = false;
+
+    init();
+    animate();
+
+    function init(){
+      const container = document.getElementById('renderer-container');
+      scene = new T.Scene();
+      scene.background = new T.Color(0xf9fafb);
+
+      camera = new T.PerspectiveCamera(45, container.clientWidth/container.clientHeight, 0.1, 1000);
+      camRadius = 15;
+      camera.position.set(0, 0, camRadius);
+      camera.lookAt(0, 0, 0);
+
+      // ピボットにカメラをぶら下げる
+      pivot = new T.Object3D();
+      scene.add(pivot);
+      pivot.add(camera);
+
+      renderer = new T.WebGLRenderer({antialias:true});
+      renderer.setSize(container.clientWidth, container.clientHeight);
+      container.appendChild(renderer.domElement);
+
+      // ライト・グリッド
+      scene.add(new T.AmbientLight(0xffffff,0.7));
+      const dirLight = new T.DirectionalLight(0xffffff,0.8);
+      dirLight.position.set(10,10,5);
+      scene.add(dirLight);
+
+      scene.add(new T.GridHelper(20,20,0xcccccc,0xeeeeee));
+
+      // --- 無色の軸線とラベル表示 ---
+      const axisLength = 6;
+
+      const axesMat = new T.LineBasicMaterial({ color: 0x555555 });
+      function makeAxis(p1, p2) {
+        const geom = new T.BufferGeometry().setFromPoints([p1, p2]);
+        const line = new T.Line(geom, axesMat);
+        scene.add(line);
+      }
+      makeAxis(new T.Vector3(0, 0, 0), new T.Vector3(axisLength, 0, 0)); // x軸
+      makeAxis(new T.Vector3(0, 0, 0), new T.Vector3(0, axisLength, 0)); // y軸
+      makeAxis(new T.Vector3(0, 0, 0), new T.Vector3(0, 0, axisLength)); // z軸
+
+      function makeTextSprite(text, color = '#222') {
+        const canvas = document.createElement('canvas');
+        const ctx = canvas.getContext('2d');
+        ctx.font = 'bold 80px sans-serif';
+        ctx.fillStyle = color;
+        ctx.fillText(text, 10, 90);
+        const texture = new T.CanvasTexture(canvas);
+        const material = new T.SpriteMaterial({ map: texture, transparent: true });
+        const sprite = new T.Sprite(material);
+        sprite.scale.set(1.4, 1.4, 1.4);
+        return sprite;
+      }
+
+      const xLabel = makeTextSprite('x');
+      xLabel.position.set(axisLength - 0.8, 0, 0);
+      scene.add(xLabel);
+
+      const yLabel = makeTextSprite('y');
+      yLabel.position.set(0, axisLength - 0.8, 0);
+      scene.add(yLabel);
+
+      const zLabel = makeTextSprite('z');
+      zLabel.position.set(0, 0, axisLength - 0.8);
+      scene.add(zLabel);
+
+      // 荷電粒子
+      particle = new T.Mesh(
+        new T.SphereGeometry(0.25,32,32),
+        new T.MeshStandardMaterial({color:0xff6600, emissive:0xff9966})
+      );
+      scene.add(particle);
+
+      // 太い矢印（粒子に付随）
+      velocityArrow = makeArrow(0x00cc00);
+      forceArrow    = makeArrow(0xff0000);
+      scene.add(velocityArrow, forceArrow);
+
+      // 空間中の磁場（3D格子）
+      createBField();
+
+      // 軌道
+      trail = new T.Line(
+        new T.BufferGeometry().setFromPoints([]),
+        new T.LineBasicMaterial({color:0x444444})
+      );
+      trail.userData.points = [];
+      scene.add(trail);
+
+      setupUI();
+      setupCameraControls(container);
+      updateBField();
+      updateVisibility();
+
+      window.addEventListener('resize', () => {
+        const w = container.clientWidth;
+        const h = container.clientHeight;
+        camera.aspect = w/h;
+        camera.updateProjectionMatrix();
+        renderer.setSize(w,h);
+      });
+    }
+
+    // 原点を「矢印の根本」にしたカスタム矢印
+    function makeArrow(color){
+      const group = new T.Group();
+
+      const shaftGeo = new T.CylinderGeometry(0.05,0.05,1,16);
+      shaftGeo.translate(0,0.5,0); // y=0〜1
+      const headGeo  = new T.ConeGeometry(0.1,0.3,16);
+      headGeo.translate(0,1.15,0); // 底 y=1, 先端 y=1.3
+
+      const shaft = new T.Mesh(shaftGeo, new T.MeshStandardMaterial({color}));
+      const head  = new T.Mesh(headGeo,  new T.MeshStandardMaterial({color}));
+
+      group.add(shaft, head);
+      return group;
+    }
+
+    function setupUI(){
+      const bMag = document.getElementById('bMag');
+      const bMagVal = document.getElementById('bMagVal');
+      const bDir = document.getElementById('bDir');
+      const mass = document.getElementById('mass');
+      const charge = document.getElementById('charge');
+      const vx0 = document.getElementById('vx0');
+      const vy0 = document.getElementById('vy0');
+      const vz0 = document.getElementById('vz0');
+      const dtInput = document.getElementById('dt');
+
+      document.getElementById('startBtn').onclick = () => isRunning = true;
+      document.getElementById('pauseBtn').onclick = () => isRunning = false;
+      document.getElementById('resetBtn').onclick = () => {
+        position.set(0,0,0);
+        velocity.set(
+          parseFloat(vx0.value)||0,
+          parseFloat(vy0.value)||0,
+          parseFloat(vz0.value)||0
+        );
+        trail.userData.points = [];
+        trail.geometry.setFromPoints([]);
+        isRunning = false;
+      };
+
+      bMag.oninput = () => {
+        bMagVal.textContent = bMag.value;
+        updateB();
+      };
+      bDir.onchange = updateB;
+
+      mass.onchange   = () => { m = parseFloat(mass.value)||1; };
+      charge.onchange = () => { q = parseFloat(charge.value)||1; };
+
+      vx0.onchange = () => velocity.x = parseFloat(vx0.value)||0;
+      vy0.onchange = () => velocity.y = parseFloat(vy0.value)||0;
+      vz0.onchange = () => velocity.z = parseFloat(vz0.value)||0;
+
+      dtInput.onchange = () => { timeStep = parseFloat(dtInput.value)||0.01; };
+
+      ['showVelocity','showForce','showBField'].forEach(id=>{
+        document.getElementById(id).onchange = updateVisibility;
+      });
+    }
+
+    function updateB(){
+      const bMag = document.getElementById('bMag');
+      const bDir = document.getElementById('bDir');
+      const mag = parseFloat(bMag.value);
+      const dir = bDir.value.split(',').map(Number);
+      B.set(dir[0],dir[1],dir[2]).normalize().multiplyScalar(mag);
+      updateBField();
+    }
+
+    // 3D格子上の磁場矢印の生成
+    function createBField(){
+      const spacing = 4;
+      const range   = 6;
+      for(let x=-range; x<=range; x+=spacing){
+        for(let y=-range; y<=range; y+=spacing){
+          for(let z=-range; z<=range; z+=spacing){
+            const arrow = makeArrow(0x0066ff);
+            arrow.scale.set(1,0.6,1); // 基本長さ
+            arrow.position.set(x,y,z);
+            scene.add(arrow);
+            bFieldArrows.push(arrow);
+          }
+        }
+      }
+    }
+
+    // 磁場ベクトルの方向を全矢印に反映
+    function updateBField(){
+      const dir = B.clone().normalize();
+      const baseAxis = new T.Vector3(0,1,0);
+      const quat = new T.Quaternion().setFromUnitVectors(baseAxis, dir);
+      bFieldArrows.forEach(a=>{
+        a.quaternion.copy(quat);
+        a.visible = document.getElementById('showBField').checked;
+      });
+    }
+
+    // ピボットを回転させるカメラ操作（反転しない）
+    function setupCameraControls(dom){
+      let isDragging = false;
+      let lastX = 0, lastY = 0;
+      const rotSpeed = 0.005;
+
+      dom.addEventListener('mousedown', e => {
+        isDragging = true;
+        lastX = e.clientX;
+        lastY = e.clientY;
+      });
+
+      window.addEventListener('mouseup', () => {
+        isDragging = false;
+      });
+
+      window.addEventListener('mousemove', e => {
+        if (!isDragging) return;
+        const dx = e.clientX - lastX;
+        const dy = e.clientY - lastY;
+        lastX = e.clientX;
+        lastY = e.clientY;
+
+        // ピボットの回転を更新（制限なしでぐるぐる回る）
+        pivot.rotation.y -= dx * rotSpeed;  // 水平回転
+        pivot.rotation.x -= dy * rotSpeed;  // 垂直回転
+      });
+
+      dom.addEventListener('wheel', e => {
+        e.preventDefault();
+        camRadius *= 1 + e.deltaY * 0.001;
+        camRadius = Math.max(5, Math.min(40, camRadius));
+        camera.position.set(0, 0, camRadius);
+      }, { passive: false });
+    }
+
+    function updateVisibility(){
+      const showV  = document.getElementById('showVelocity').checked;
+      const showF  = document.getElementById('showForce').checked;
+      const showBF = document.getElementById('showBField').checked;
+
+      velocityArrow.visible = showV;
+      forceArrow.visible    = showF;
+      bFieldArrows.forEach(a=>a.visible = showBF);
+    }
+
+    // Boris 法によるローレンツ力運動の積分
+    function stepBoris(){
+      if (B.lengthSq() === 0) {
+        position.addScaledVector(velocity, timeStep);
+        return;
+      }
+
+      const qm = q / m;
+      const t = B.clone().multiplyScalar(qm * timeStep * 0.5); // t = (qB/m) Δt/2
+      const tMag2 = t.lengthSq();
+      const s = t.clone().multiplyScalar(2 / (1 + tMag2));
+
+      const vMinus = velocity.clone();
+      const vPrime = vMinus.clone().add(vMinus.clone().cross(t));
+      const vPlus  = vMinus.clone().add(vPrime.clone().cross(s));
+
+      velocity.copy(vPlus);
+      position.addScaledVector(velocity, timeStep);
+    }
+
+    function animate(){
+      requestAnimationFrame(animate);
+
+      if(isRunning){
+        // 安定のため1フレームで複数ステップ
+        for(let i=0;i<4;i++) stepBoris();
+
+        // 軌道を更新
+        trail.userData.points.push(position.clone());
+        if(trail.userData.points.length > 3000) trail.userData.points.shift();
+        trail.geometry.setFromPoints(trail.userData.points);
+      }
+
+      particle.position.copy(position);
+      updateVectors();
+
+      renderer.render(scene,camera);
+    }
+
+    function updateVectors(){
+      const base = particle.position;
+
+      // 速度ベクトル
+      updateArrowAt(velocityArrow, base, velocity);
+      // ローレンツ力ベクトル F = q v × B
+      const F = velocity.clone().cross(B).multiplyScalar(q);
+      updateArrowAt(forceArrow, base, F);
+    }
+
+    // 矢印の根本を base に置き，vec の方向・長さに合わせる
+    function updateArrowAt(arrow, base, vec){
+      const len = vec.length();
+      if(len < 1e-6){
+        arrow.visible = false;
+        return;
+      }
+      const isVisible =
+        (arrow === velocityArrow && document.getElementById('showVelocity').checked) ||
+        (arrow === forceArrow    && document.getElementById('showForce').checked);
+      if(!isVisible){ arrow.visible=false; return; }
+
+      arrow.visible = true;
+      arrow.position.copy(base);
+      arrow.scale.set(1, len, 1);   // y方向に長さスケーリング
+
+      const dir = vec.clone().normalize();
+      const baseAxis = new T.Vector3(0,1,0); // 矢印作成時の向き
+      const quat = new T.Quaternion().setFromUnitVectors(baseAxis, dir);
+      arrow.quaternion.copy(quat);
+    }
+  </script>
+</body>
+</html>
